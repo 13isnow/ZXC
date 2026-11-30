@@ -62,7 +62,7 @@ function showScore(data, original) {
 async function infer(blob, version, original) {
   if (version !== state.version) return;
   const controller = new AbortController(); state.controller = controller;
-  $('analysis-state').textContent = '全图检测中';
+  $('analysis-state').textContent = '模型推理中，请稍候';
   try {
     const form = new FormData(); form.append('image', blob, 'input.png');
     if (!apiBaseUrl && location.hostname.endsWith('.github.io')) {
@@ -73,27 +73,37 @@ async function infer(blob, version, original) {
       const error = await response.json().catch(() => ({}));
       throw new Error(error.detail || `检测服务返回 ${response.status}`);
     }
-    if (!response.body) throw new Error('检测服务未返回结果流');
-    const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = '', finished = false;
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      let newline;
-      while ((newline = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
-        if (!line || version !== state.version) continue;
-        const data = JSON.parse(line);
-        if (data.type === 'global') { showScore(data, original); $('analysis-state').textContent = '全图完成 · 分块分析 0/16'; }
-        if (data.type === 'tile') { state.tiles.push(data); drawHeatmap(); $('analysis-state').textContent = `分块分析 ${data.completed}/${data.total}`; }
-        if (data.type === 'done') { finished = true; $('analysis-state').textContent = `检测完成 · ${data.seconds.toFixed(2)} s`; }
-        if (data.type === 'error') throw new Error(data.message);
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) {
-      const data = JSON.parse(buffer);
-      if (data.type === 'done') { finished = true; $('analysis-state').textContent = `检测完成 · ${data.seconds.toFixed(2)} s`; }
+    const contentType = response.headers.get('content-type') || '';
+    let finished = false;
+    const handleEvent = data => {
+      if (data.type === 'global') showScore(data, original);
+      if (data.type === 'tile') { state.tiles.push(data); drawHeatmap(); }
+      if (data.type === 'done') finished = true;
       if (data.type === 'error') throw new Error(data.message);
+    };
+    if (contentType.includes('application/json')) {
+      const payload = await response.json();
+      for (const data of payload.events || []) {
+        if (version !== state.version) return;
+        handleEvent(data);
+      }
+    } else if (response.body) {
+      // Keep compatibility with older servers that send NDJSON.
+      const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        let newline;
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+          if (line && version === state.version) handleEvent(JSON.parse(line));
+        }
+        if (done) break;
+      }
+      if (buffer.trim() && version === state.version) handleEvent(JSON.parse(buffer));
+    } else throw new Error('检测服务未返回结果');
+    if (finished && version === state.version) {
+      $('analysis-state').textContent = `检测完成 · ${$('latency').textContent}`;
     }
     if (!finished && version === state.version) throw new Error('检测流提前结束，请重试');
   } catch (error) {
