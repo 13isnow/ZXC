@@ -114,7 +114,9 @@ async function applyStress() {
   state.transform = t;
   $('jpeg-range').value = t.jpeg; $('jpeg-output').textContent = t.jpeg;
   $('crop-select').value = t.crop; $('scale-select').value = t.scale;
-  state.tiles = []; state.image = null; pendingResult(); resizeCanvas();
+  state.tiles = []; state.image = null; pendingResult();
+  $('analysis-state').textContent = '正在准备模型输入';
+  resizeCanvas();
   const original = t.jpeg === 100 && t.crop === 1 && t.scale === 1;
   $('view-label').textContent = original ? '原始预览' : '处理后预览';
   const image = state.source, factor = Math.sqrt(t.crop);
